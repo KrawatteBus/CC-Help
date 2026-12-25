@@ -534,14 +534,102 @@ function viewKits(){
     +extraBlocks()
     +'<p class="foot">'+(kitSel==="tank" ? 'Summe Schutz: <b>'+n(sum)+'</b>. ' : '')+def.note+' Nur Teile für die Klasse Krieger (Platte und Schmuck, als Waffe nur Schwert, Werkzeuge frei). Kits sind eine Empfehlung aus den Config-Daten, kein Spielfeature. Namen sind Blueprint-IDs. Häkchen gelten pro Kit und bleiben im Browser gespeichert.</p>';
 }
-const TABS = [["tasche","Gadget-Tasche",viewBag],["gadgets","Gadgets",viewGadgets],["voll","Komplettwege",viewFull],["schwerter","Schwerter",viewSwords],["tools","Werkzeuge",viewTools],["armor","Rüstung",viewArmor],["aspekte","Aspekte",viewAspects],["combo","Combo-Chest",viewCombo],["kits","Kits",viewKits],["rechner","Rechner",viewCalc],["baum","Übersicht",viewTree]];
+// Schmied-Rechner: wie viele Items müssen für ein Schmied-Level hergestellt werden?
+// Formeln: Item-Score = (Bauplanwert + Raritätsfaktor + Item-Level) · Roll-Faktor (1) · Forge-Faktor (1)
+//          XP pro Item = 1 + 0,05·s + 0,02·s²  (CactusClickerEquipmentConfiguration_V2), dann · (1 + Skill-XP-Booster)
+//          XP für Level L = 10·(1,5·L) + 0,9·(1,5·L)²  (CactusClickerCalculationConfiguration_V4), Cap 100
+const SMITH_RAR = [["COMMON","Gewöhnlich",0.5],["UNCOMMON","Ungewöhnlich",0.8],["RARE","Selten",1],["EPIC","Episch",1.5],["LEGENDARY","Legendär",2]];
+const SMITH_BP = {LIGHT_SHIELD_STOMPERS:109,WARLORD_BREASTPLATE:96,STARFIRE_SHOULDER_GUARD:79,MASTER_SPLIT_AXE:82,WOODEN_HEADGUARD:69,RING_OF_THE_MARKSMAN:109,IMPERIAL_PLATE_LEG_PROTECTORS:68,HEAVENLY_STOMPERS:101,RUSTY_HAND_ARMOR:62,CRYSTAL_RING:70,DOLPHIN_FLIPPERS:77,DELICATE_LEATHER_BELT:55,ARCANE_STEEL_HAND_HOOD:75,COPPER_STUDDED_GLOVE:67,ETHEREAL_WINGS_SHOULDER_PIECES:99,MUDDY_FINGER_COTS:10,BLOODTHIRSTY_HELMET_ARMOR:87,OBSIDIAN_PICKAXE:98,STEEL_SAVIORS_OF_VALOR:82,PLAIN_LEATHER_GLOVES:102,STUNNING_BOW:71,MUDDY_BELT_SASH:79,FINE_THIEF_GLOVES:99,TWO_HANDED_AXE:96,IRON_PLATE_BOOTS:78,JADE_CLEAVER:76,AURORA_WING_HEADGEAR:99,RUSTY_BLADE:88,DEMONIC_SHOULDER_HOOD:103,DILAPIDATED_CROSSBOW:74,LIGHT_CROSSBOW:59,MUDDY_GREAVES:96,ORNATE_SASH:69,DISCREET_LEATHER_STRAP:105,DIVINE_STEEL_COAL_DECIMATOR:69,DREAMWALKER_HEAD_PROTECTION:77,DEADLY_STEEL:91,MUDDY_PLATE_BOOTS:32,AUTOMATIC_CROSSBOW:79,MUDDY_TALISMAN:57,STEEL_PROTECTIVE_FINGERS:65,MIDNIGHT_LEG_GUARDS:87,THORN_ARMOR_HELM_PROTECTION:70,HEAVENLY_PLATE_GLOVES:97,CASUAL_LEATHER_CUIRASS:101,TITANIUM_STEEL_SHOULDER_CLOAKS:66,LAST_WILL:101,STRONG_EARTH_SPADE:89,SWIFT_SHOOTER:67,GLEAM_STORM:93,TITAN_STEEL_HELMET_COVER:63,ORGANIC_LEATHER_LEGGINGS:75,SHADOWSTEEL_GAUNTLETS:85,SOLAR_ERUPTION:113,PHOENIX_WING_RUNNERS:110,TWILIGHT_FLIGHT_LEATHER_SHOULDER_CAPES:85,BLADE_OF_THE_WALLGUARD:69,HELM_OF_MADNESS:103,MUDDY_FOREHEAD_SHIELD:99,WAVE_HEADPIECE:93,DOOM_BRINGER:96,BLUNT_CLAYMORE:65,MUDDY_BREASTPLATE:89,NAVI_COMBAT_BOW:59,MUDDY_SHOULDER_CAPES:60,SMEARED_CROSSBOW:65,WORN_CROSSBOW:73};
+const SMITH_CAP = 100;
+const smithLvlXp = L => Math.floor(10*(1.5*L) + 0.9*Math.pow(1.5*L,2));
+const smithItemXp = s => Math.floor(1 + 0.05*s + 0.02*s*s);
+let smithState = {cur:35, target:100, curxp:0, boostOn:true, boost:100, rows:[{bp:"MUDDY_TALISMAN",val:57,rar:0.5,lvl:0}]};
+try { const s = JSON.parse(localStorage.getItem("ccSmith")||"null"); if (s && Array.isArray(s.rows) && s.rows.length) smithState = Object.assign(smithState, s); } catch(e) {}
+function smithSave(){ try { localStorage.setItem("ccSmith", JSON.stringify(smithState)); } catch(e) {} }
+function viewSmith(){
+  const S = smithState;
+  const num = (k,v,min,max) => '<input class="in" type="number" inputmode="decimal" data-sm="'+k+'" value="'+v+'" min="'+min+'" max="'+max+'" step="any">';
+  const opts = '<option value="">– eigener Wert –</option>'+Object.keys(SMITH_BP).sort().map(k=>'<option value="'+k+'">'+title(k)+' (e'+SMITH_BP[k]+')</option>').join("");
+  const rarOpts = r => SMITH_RAR.map(x=>'<option value="'+x[2]+'"'+(+r===x[2]?' selected':'')+'>'+x[1]+'</option>').join("");
+  const rows = S.rows.map((r,i)=>'<tr data-row="'+i+'"><td><select class="in wide" data-sm-bp="'+i+'">'+opts.replace('value="'+r.bp+'"','value="'+r.bp+'" selected')+'</select></td>'
+    +'<td class="num"><input class="in" type="number" inputmode="decimal" data-sm-val="'+i+'" value="'+r.val+'" min="0" step="any"></td>'
+    +'<td><select class="in" data-sm-rar="'+i+'">'+rarOpts(r.rar)+'</select></td>'
+    +'<td class="num"><input class="in" type="number" inputmode="decimal" data-sm-lvl="'+i+'" value="'+r.lvl+'" min="0" step="1"></td>'
+    +'<td class="num" data-out="score"></td><td class="num" data-out="xp"></td><td class="num" data-out="xpb"></td><td class="num" data-out="cnt"></td><td class="num" data-out="clk"></td>'
+    +'<td><button class="btn" data-sm-del="'+i+'" aria-label="Zeile entfernen">×</button></td></tr>').join("");
+  return '<div class="calc-grid">'
+    +'<div><h3 class="grp">Schmied-Level</h3><div class="tbl"><table style="min-width:0">'
+    +'<tr><th scope="row">Aktuelles Level</th><td class="num">'+num("cur",S.cur,0,SMITH_CAP-1)+'</td></tr>'
+    +'<tr><th scope="row">Ziel-Level</th><td class="num">'+num("target",S.target,1,SMITH_CAP)+'</td></tr>'
+    +'<tr><th scope="row">XP schon im aktuellen Level</th><td class="num">'+num("curxp",S.curxp,0,1e12)+'</td></tr>'
+    +'<tr><th scope="row">10 Fähigkeits-Booster aktiv</th><td class="num"><input type="checkbox" data-sm-on="1" aria-label="10 Fähigkeits-Booster aktiv"'+(S.boostOn?' checked':'')+'></td></tr>'
+    +'<tr><th scope="row">Booster-Bonus bei aktiv (%)</th><td class="num">'+num("boost",S.boost,0,10000)+'</td></tr>'
+    +'</table></div></div><div><h3 class="grp">Benötigt</h3><div id="smithSum"></div></div></div>'
+    +'<h3 class="grp">Items, die du herstellen willst</h3>'
+    +'<div class="tbl"><table><tr><th>Bauplan</th><th class="num">Wert [eXX]</th><th>Seltenheit</th><th class="num">Item-Level</th><th class="num">Score</th><th class="num">XP / Item</th><th class="num">mit Booster</th><th class="num">Items bis Ziel</th><th class="num">Shift-Klicks (10×)</th><th></th></tr>'+rows+'</table></div>'
+    +'<div class="bar" style="margin-top:12px"><button class="btn" data-sm-add="1">+ Item hinzufügen</button></div>'
+    +'<p class="foot">Den Wert findest du im Tooltip des Bauplans oben rechts als [eXX] (z. B. [e57] = 57). Frisch hergestellte Items haben Item-Level 0. Es gilt: Score = Wert + Seltenheit (Gewöhnlich 0,5 · Ungewöhnlich 0,8 · Selten 1 · Episch 1,5 · Legendär 2) + Item-Level. XP pro Item = 1 + 0,05·Score + 0,02·Score². Mit dem Schalter "10 Fähigkeits-Booster aktiv" rechnest du mit (1 + Bonus %), ohne ihn ohne Booster. 10 Stacks ergeben laut Config +100 % (angenommen 10 % pro Stack, bitte mit dem Widget im Spiel abgleichen, sonst den Prozentwert anpassen). XP pro Level = 10·(1,5·L) + 0,9·(1,5·L)², Level-Cap 100. Werte aus CactusClickerEquipmentConfiguration_V2 und CactusClickerCalculationConfiguration_V4, Stand der Config-Exporte. Der Item-Score hängt in dieser Config nicht von Zufalls-Rolls ab.</p>';
+}
+function smithRun(){
+  const S = smithState, f0 = x => n(Math.round(x));
+  const cur = Math.max(0,Math.min(SMITH_CAP-1,Math.floor(+S.cur||0)));
+  const target = Math.max(cur+1,Math.min(SMITH_CAP,Math.floor(+S.target||0)));
+  let need = 0; for (let L=cur+1; L<=target; L++) need += smithLvlXp(L);
+  const left = Math.max(0, need - Math.max(0,+S.curxp||0));
+  const mult = S.boostOn ? 1 + Math.max(0,+S.boost||0)/100 : 1;
+  const res = S.rows.map(r=>{
+    const score = (+r.val||0) + (+r.rar||0) + (+r.lvl||0);
+    const base = smithItemXp(score), xp = Math.floor(base*mult);
+    return {score, base, xp, cnt: xp>0 ? Math.ceil(left/xp) : null};
+  });
+  const best = Math.min(...res.filter(x=>x.cnt!==null).map(x=>x.cnt));
+  document.querySelectorAll("#view tr[data-row]").forEach(tr=>{
+    const x = res[+tr.dataset.row], set = (k,v) => { tr.querySelector('[data-out="'+k+'"]').textContent = v; };
+    set("score", loc(x.score,2)); set("xp", f0(x.base)); set("xpb", f0(x.xp));
+    set("cnt", x.cnt===null ? "–" : n(x.cnt)); set("clk", x.cnt===null ? "–" : n(Math.ceil(x.cnt/10)));
+    tr.classList.toggle("best", x.cnt!==null && x.cnt===best && res.length>1);
+  });
+  const card = (l,v,s) => '<div class="stat"><span>'+l+'</span><b>'+v+'</b>'+(s?'<small>'+s+'</small>':'')+'</div>';
+  document.getElementById("smithSum").innerHTML = '<div class="stats">'
+    + card("Level "+cur+" → "+target, f0(need)+" XP", "Summe aller Level")
+    + card("Noch offen", f0(left)+" XP", S.curxp>0 ? "abzüglich "+f0(S.curxp)+" XP Fortschritt" : "vom Levelanfang")
+    + card("Booster", S.boostOn ? "× "+loc(mult,2) : "aus", S.boostOn ? "10 Booster aktiv, auf die XP pro Item" : "ohne Booster")+'</div>';
+  smithSave();
+}
+function smithInit(){
+  const box = document.getElementById("view");
+  const read = () => {
+    const g = k => { const el = box.querySelector('[data-sm="'+k+'"]'); return el ? parseFloat(String(el.value).replace(",",".")) : 0; };
+    const on = box.querySelector("[data-sm-on]"); if (on) smithState.boostOn = on.checked;
+    ["cur","target","curxp","boost"].forEach(k => { const v = g(k); smithState[k] = isFinite(v) ? v : 0; });
+    smithState.rows.forEach((r,i)=>{
+      const q = a => box.querySelector('['+a+'="'+i+'"]');
+      const v = parseFloat(String(q("data-sm-val").value).replace(",",".")), l = parseFloat(String(q("data-sm-lvl").value).replace(",","."));
+      r.val = isFinite(v) ? v : 0; r.lvl = isFinite(l) ? l : 0; r.rar = parseFloat(q("data-sm-rar").value);
+    });
+  };
+  box.oninput = box.onchange = e => {
+    const bp = e.target.closest("[data-sm-bp]");
+    if (bp) { const i = +bp.dataset.smBp; smithState.rows[i].bp = bp.value; if (bp.value) { smithState.rows[i].val = SMITH_BP[bp.value]; box.querySelector('[data-sm-val="'+i+'"]').value = SMITH_BP[bp.value]; } }
+    read(); smithRun();
+  };
+  box.onclick = e => {
+    if (e.target.closest("[data-sm-add]")) { read(); smithState.rows.push({bp:"",val:0,rar:0.5,lvl:0}); draw(); return; }
+    const del = e.target.closest("[data-sm-del]");
+    if (del && smithState.rows.length>1) { read(); smithState.rows.splice(+del.dataset.smDel,1); draw(); }
+  };
+  smithRun();
+}
+
+const TABS = [["tasche","Gadget-Tasche",viewBag],["gadgets","Gadgets",viewGadgets],["voll","Komplettwege",viewFull],["schwerter","Schwerter",viewSwords],["tools","Werkzeuge",viewTools],["armor","Rüstung",viewArmor],["aspekte","Aspekte",viewAspects],["combo","Combo-Chest",viewCombo],["kits","Kits",viewKits],["schmied","Schmied-Rechner",viewSmith],["rechner","Rechner",viewCalc],["baum","Übersicht",viewTree]];
 let tab = "gadgets";
 function draw(){
   document.getElementById("tabs").innerHTML = TABS.map(t=>'<button class="tab" role="tab" aria-selected="'+(t[0]===tab)+'" data-tab="'+t[0]+'">'+t[1]+'</button>').join("");
   document.getElementById("view").innerHTML = TABS.find(t=>t[0]===tab)[2]();
   if (tab==="rechner") initCalc();
-  const noSheet = tab==="baum" || tab==="voll" || tab==="schwerter" || tab==="tools" || tab==="armor" || tab==="aspekte" || tab==="combo" || tab==="rechner" || tab==="kits";
-  document.getElementById("legend").hidden = tab==="schwerter" || tab==="tools" || tab==="armor" || tab==="aspekte" || tab==="combo" || tab==="rechner" || tab==="kits";
+  if (tab==="schmied") smithInit();
+  const noSheet = tab==="baum" || tab==="voll" || tab==="schwerter" || tab==="tools" || tab==="armor" || tab==="aspekte" || tab==="combo" || tab==="rechner" || tab==="schmied" || tab==="kits";
+  document.getElementById("legend").hidden = tab==="schwerter" || tab==="tools" || tab==="armor" || tab==="aspekte" || tab==="combo" || tab==="rechner" || tab==="schmied" || tab==="kits";
   document.getElementById("sheet").hidden = noSheet;
   if (!noSheet) renderSheet(sel.kind,sel.id,sel.level);
 }
